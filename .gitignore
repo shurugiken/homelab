@@ -1,0 +1,31 @@
+# .gitignore
+
+# Environment variables and secrets — NEVER commit these
+.env
+*.env
+.env.local
+.env.*.local
+
+# Docker override files (may contain local paths or credentials)
+docker-compose.override.yml
+
+# SSH keys or certificates that might end up in the project directory
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
+# Editor and OS noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+logs/

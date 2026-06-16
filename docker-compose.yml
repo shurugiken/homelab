@@ -1,0 +1,127 @@
+# docker-compose.yml
+# Ollama LLM inference server + Open WebUI browser interface
+#
+# Usage:
+#   docker compose up -d          # start in background
+#   docker compose logs -f        # stream logs
+#   docker compose down           # stop and remove containers
+#
+# Access: http://<tailscale-ip>:3000  (never expose port 3000 to the public internet)
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # Ollama — LLM inference engine
+  # Listens on port 11434 inside the Docker bridge network only.
+  # Open WebUI talks to it via the internal service name "ollama".
+  # ---------------------------------------------------------------------------
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    restart: unless-stopped
+
+    # Bind the Ollama API to localhost only so it is not reachable over
+    # Tailscale directly. All external access goes through Open WebUI.
+    ports:
+      - "127.0.0.1:11434:11434"
+
+    volumes:
+      # Named volume persists downloaded models across container restarts.
+      # Models can be large (4–40 GB each); make sure the volume's backing
+      # directory has enough free space.
+      - ollama-data:/root/.ollama
+
+    # -------------------------------------------------------------------------
+    # GPU PASSTHROUGH — uncomment the block below to enable NVIDIA GPU
+    # acceleration. Requires the NVIDIA Container Toolkit to be installed on
+    # the host (see README.md for installation steps).
+    #
+    # GPU inference is dramatically faster than CPU:  a 7B model that takes
+    # 5–10 seconds/token on CPU runs at 30–60 tokens/second on a mid-range
+    # GPU with enough VRAM to hold the model.
+    # -------------------------------------------------------------------------
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all          # use "1" to restrict to a single GPU
+    #           capabilities: [gpu]
+
+    environment:
+      # Set to "1" to keep models loaded in GPU VRAM between requests
+      # (reduces first-token latency). Uses more VRAM permanently.
+      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-5m}
+
+      # Maximum number of requests Ollama will process in parallel.
+      # Start at 1 on memory-constrained hosts.
+      - OLLAMA_NUM_PARALLEL=${OLLAMA_NUM_PARALLEL:-1}
+
+    # Health check: Ollama exposes a /api/tags endpoint that returns 200
+    # once the service is ready to accept model requests.
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  # ---------------------------------------------------------------------------
+  # Open WebUI — browser-based chat interface for Ollama
+  # Exposes port 3000 on all interfaces so Tailscale can route to it.
+  # ---------------------------------------------------------------------------
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    restart: unless-stopped
+
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+    # Port 3000 is bound to 0.0.0.0 so devices on the Tailscale mesh
+    # can reach it. The expectation is that your firewall already restricts
+    # inbound traffic on this port to the Tailscale interface (tailscale0).
+    # See README.md → Security Notes for the ufw command.
+    ports:
+      - "0.0.0.0:3000:8080"
+
+    volumes:
+      # Persist Open WebUI's database (user accounts, chat history, settings)
+      - open-webui-data:/app/backend/data
+
+    environment:
+      # Point Open WebUI at the Ollama service over the Docker bridge network
+      - OLLAMA_BASE_URL=http://ollama:11434
+
+      # Set to "false" to disable login entirely (single-user trusted network).
+      # Set to "true" to require account registration/login (recommended if
+      # multiple people share your Tailscale network).
+      - WEBUI_AUTH=${WEBUI_AUTH:-true}
+
+      # Secret key used to sign session tokens. Set a strong random value in
+      # your .env file. Example: openssl rand -hex 32
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
+
+      # Optional: pre-populate the admin account on first launch.
+      # After first login, remove or blank these variables.
+      - DEFAULT_USER_ROLE=${DEFAULT_USER_ROLE:-admin}
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+# ---------------------------------------------------------------------------
+# Named volumes
+# ---------------------------------------------------------------------------
+volumes:
+  # Stores downloaded Ollama models (can grow to 100 GB+ depending on models)
+  ollama-data:
+    name: ollama-data
+
+  # Stores Open WebUI database, uploaded files, and configuration
+  open-webui-data:
+    name: open-webui-data
