@@ -51,6 +51,47 @@ This project demonstrates hands-on skills in:
 
 Traffic between clients and the server travels over an encrypted Tailscale tunnel. The Ubuntu host's external network interface never needs to accept an inbound connection from the internet.
 
+The same topology rendered as a flow diagram:
+
+```mermaid
+flowchart LR
+    subgraph clients["Client devices"]
+        C["Laptop / Phone / Desktop<br/>Tailscale client"]
+    end
+
+    subgraph mesh["Tailscale mesh VPN<br/>(WireGuard · zero-trust · 100.64.0.0/10)"]
+        direction LR
+        C -->|"encrypted tunnel<br/>:3000"| HOST
+    end
+
+    subgraph HOST["Ubuntu host"]
+        direction TB
+        subgraph docker["Docker Engine"]
+            direction TB
+            WEBUI["open-webui<br/>host :3000 → container :8080"]
+            OLLAMA["ollama<br/>:11434 (bound 127.0.0.1)<br/>GPU inference via host GPU"]
+            WEBUI -->|"OLLAMA_BASE_URL<br/>http://ollama:11434"| OLLAMA
+        end
+        GPU(["Host NVIDIA GPU<br/>(passthrough)"])
+        VOL1[("ollama-data<br/>named volume")]
+        VOL2[("open-webui-data<br/>named volume")]
+        OLLAMA -.->|"GPU passthrough"| GPU
+        OLLAMA -.->|"/root/.ollama"| VOL1
+        WEBUI -.->|"/app/backend/data"| VOL2
+    end
+
+    INET(["Public internet<br/>no ports forwarded"])
+    INET -. "✗ blocked — no inbound" .-> HOST
+```
+
+**Components:**
+
+- **Client device** — any laptop, phone, or desktop running the Tailscale client; reaches the stack only after authenticating to the tailnet.
+- **Tailscale mesh** — WireGuard-based, zero-trust overlay network. Nodes get a stable `100.64.0.0/10` IP and connect over an encrypted, outbound-only tunnel — no router port-forwarding or dynamic DNS.
+- **Ubuntu host** — bare-metal Linux server running Docker Engine; its external interface never accepts an inbound connection from the public internet.
+- **`ollama`** — LLM inference engine. API on port `11434`, bound to `127.0.0.1` so it is reachable only from inside the Docker network. Uses the host's NVIDIA GPU via GPU passthrough and persists downloaded models to the `ollama-data` volume (`/root/.ollama`).
+- **`open-webui`** — browser-based chat frontend. Host port `3000` maps to container port `8080`; talks to Ollama over the Docker bridge via `OLLAMA_BASE_URL=http://ollama:11434`. User accounts, chat history, and settings persist to the `open-webui-data` volume.
+
 ---
 
 ## Why Tailscale Instead of Port-Forwarding
