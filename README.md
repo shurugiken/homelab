@@ -1,6 +1,8 @@
 # Homelab AI Server
 
-A self-hosted AI inference stack running on bare-metal Ubuntu Linux. Ollama serves local LLMs and Open WebUI provides a browser-based chat interface — all accessed securely from any device over a [Tailscale](https://tailscale.com) mesh VPN. **No ports are exposed to the public internet.**
+## What it does
+
+A self-hosted AI inference stack running on bare-metal Ubuntu Linux. Ollama serves local LLMs and Open WebUI provides a browser-based chat interface, all accessed securely from any device over a [Tailscale](https://tailscale.com) mesh VPN. **The web interface is published only on the server's Tailscale address.**
 
 This project demonstrates hands-on skills in:
 
@@ -86,11 +88,11 @@ flowchart LR
 
 **Components:**
 
-- **Client device** — any laptop, phone, or desktop running the Tailscale client; reaches the stack only after authenticating to the tailnet.
-- **Tailscale mesh** — WireGuard-based, zero-trust overlay network. Nodes get a stable `100.64.0.0/10` IP and connect over an encrypted, outbound-only tunnel — no router port-forwarding or dynamic DNS.
-- **Ubuntu host** — bare-metal Linux server running Docker Engine; its external interface never accepts an inbound connection from the public internet.
-- **`ollama`** — LLM inference engine. API on port `11434`, bound to `127.0.0.1` so it is reachable only from inside the Docker network. Uses the host's NVIDIA GPU via GPU passthrough and persists downloaded models to the `ollama-data` volume (`/root/.ollama`).
-- **`open-webui`** — browser-based chat frontend. Host port `3000` maps to container port `8080`; talks to Ollama over the Docker bridge via `OLLAMA_BASE_URL=http://ollama:11434`. User accounts, chat history, and settings persist to the `open-webui-data` volume.
+- **Client device**: any laptop, phone, or desktop running the Tailscale client; authenticates to the tailnet to reach the stack over Tailscale.
+- **Tailscale mesh**: WireGuard-based, zero-trust overlay network. Nodes get a stable `100.64.0.0/10` IP and connect over an encrypted, outbound-only tunnel (no router port-forwarding or dynamic DNS).
+- **Ubuntu host**: bare-metal Linux server running Docker Engine; keep its external interface closed to inbound connections from the public internet.
+- **`ollama`**: LLM inference engine. API on port `11434`, bound to `127.0.0.1` so it is reachable from the host and inside the Docker network. Can use the host's NVIDIA GPU via GPU passthrough and persists downloaded models to the `ollama-data` volume (`/root/.ollama`).
+- **`open-webui`**: browser-based chat frontend. Port `3000` on the Tailscale address maps to container port `8080`; talks to Ollama over the Docker bridge via `OLLAMA_BASE_URL=http://ollama:11434`. User accounts, chat history, and settings persist to the `open-webui-data` volume.
 
 ---
 
@@ -105,11 +107,11 @@ The traditional homelab approach is to forward a port on your router (e.g., TCP 
 | **ISP dependency** | Breaks when public IP changes; many ISPs block port 80/443 | Works on any network, including CGNAT and IPv6-only |
 | **Firewall config** | Must open inbound holes; easy to misconfigure | Outbound-only connections; firewall stays closed |
 | **Credential risk** | Brute-force / credential-stuffing attacks on exposed port | No publicly routable address to attack |
-| **Setup complexity** | Router config + DDNS + TLS cert management | One `curl | sh` install per node |
+| **Setup complexity** | Router config + DDNS + TLS cert management | One `curl \| sh` install per node |
 
 Tailscale is built on WireGuard, a modern audited VPN protocol. Each node authenticates with your identity provider (Google, GitHub, Microsoft, etc.) and receives a stable virtual IP in the `100.64.0.0/10` range. MagicDNS optionally assigns stable hostnames (`ai-server.tailnet-name.ts.net`) so you never manage IPs manually.
 
-For a homelab AI server — where the web UI has no built-in authentication and models may process private data — keeping the service off the public internet is the correct default.
+For a homelab AI server, where the web UI has built-in authentication and models may process private data, keeping the service off the public internet is the correct default.
 
 ---
 
@@ -120,7 +122,7 @@ This setup runs on modest consumer hardware. Minimum recommended specs:
 | Component | Minimum | Recommended |
 |---|---|---|
 | CPU | 4-core x86-64 | 6+ cores |
-| RAM | 8 GB | 16–32 GB |
+| RAM | 8 GB | 16 to 32 GB |
 | Storage | 50 GB free | 200 GB+ SSD |
 | GPU | None (CPU inference) | NVIDIA GPU with 8 GB+ VRAM |
 | OS | Ubuntu 22.04 LTS | Ubuntu 24.04 LTS |
@@ -190,7 +192,12 @@ nano .env
 
 ### 4. Install Tailscale and Join Your Network
 
-See [SETUP.md](SETUP.md) for the full Tailscale walkthrough.
+See [SETUP.md](SETUP.md) for the full Tailscale walkthrough. Then fill in the two settings the stack needs before it will start:
+
+```bash
+tailscale ip -4        # goes in .env as TAILSCALE_IP
+openssl rand -hex 32   # goes in .env as WEBUI_SECRET_KEY
+```
 
 ### 5. Start the Stack
 
@@ -234,13 +241,13 @@ The model will immediately appear in the Open WebUI interface.
 # Stop all services
 docker compose down
 
-# Restart a single service after a config change
-docker compose restart open-webui
+# Apply a change to docker-compose.yml or .env
+docker compose up -d
 
 # View resource usage
 docker stats
 
-# Remove everything including the model volume (WARNING: deletes downloaded models)
+# Remove everything, including both volumes (WARNING: deletes your models, accounts and chat history)
 docker compose down -v
 ```
 
@@ -248,10 +255,10 @@ docker compose down -v
 
 ## Security Notes
 
-- The `.env` file contains secrets — it is listed in `.gitignore` and must never be committed.
-- Ollama's API port (11434) is bound to `127.0.0.1` inside the Docker network only; it is not directly accessible over Tailscale.
-- Open WebUI (port 3000) is bound to `0.0.0.0` so Tailscale can route to it. If you also have an external network interface with a public IP, add a `ufw` rule to restrict port 3000 to the Tailscale subnet: `sudo ufw allow in on tailscale0 to any port 3000`.
-- Enable Open WebUI's built-in user authentication for an additional layer of access control (configured via the `WEBUI_AUTH` environment variable).
+- The `.env` file contains secrets. It is listed in `.gitignore` and must never be committed.
+- Ollama's API port (11434) is bound to `127.0.0.1` on the Docker host; it is not directly accessible over Tailscale.
+- Open WebUI (port 3000) is published on `TAILSCALE_IP` only. `ufw` does not filter [ports that Docker publishes](https://docs.docker.com/engine/network/packet-filtering-firewalls/#docker-and-ufw), so keep that setting on the Tailscale address.
+- Keep Open WebUI's built-in user authentication enabled for an additional layer of access control (configured via the `WEBUI_AUTH` environment variable). The first account becomes the admin, and later sign-ups wait for approval.
 
 ---
 
@@ -262,6 +269,19 @@ homelab/
 ├── README.md          # This file — overview and setup guide
 ├── SETUP.md           # Tailscale install and secure-access walkthrough
 ├── docker-compose.yml # Ollama + Open WebUI service definitions
+├── tests/             # Checks for the Compose and .env settings
 ├── .env.example       # Template for environment variables
 └── .gitignore         # Excludes .env and other sensitive files
 ```
+
+## Current limitations
+
+- GPU support is commented out, so Ollama runs on the CPU until you turn it on.
+- Both images use moving tags. A rebuild later can bring in a different version.
+- Models and chat history live in Docker volumes with no backup.
+- The web interface is tied to the server's Tailscale address. If Docker comes up before Tailscale after a reboot, it can fail to start until you run `docker compose up -d` again.
+
+## What's next
+
+- Pin both image versions.
+- Back up the chat history volume every night and test a restore.
