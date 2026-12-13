@@ -90,11 +90,13 @@ On each device, open the Tailscale app and sign in with the same account you use
 
 ---
 
-## Step 5: (Optional) Harden Firewall on the Server
+## Step 5: Bind Open WebUI to Tailscale and configure SSH firewall rules
 
-By default, Docker binds port 3000 to `0.0.0.0` — all interfaces. On a machine with a public IP, this means port 3000 would be reachable from the internet if your upstream firewall allows it.
+On the server, copy `.env.example` to `.env` if needed. Set `TAILSCALE_IP` to the IPv4 address printed by `tailscale ip -4` and set `WEBUI_SECRET_KEY` to the output of `openssl rand -hex 32`. Run `docker compose up -d` to apply these settings.
 
-To restrict port 3000 to only the Tailscale network interface (`tailscale0`):
+The bind address limits access to Open WebUI. Docker routes published port traffic before `ufw` can filter it. [Docker and ufw](https://docs.docker.com/engine/network/packet-filtering-firewalls/#docker-and-ufw)
+
+Optionally enable `ufw` to manage SSH and other host traffic.
 
 ```bash
 # Install ufw if not present
@@ -103,20 +105,12 @@ sudo apt-get install -y ufw
 # Allow SSH so you don't lock yourself out
 sudo ufw allow ssh
 
-# Allow Open WebUI only from the Tailscale interface
-sudo ufw allow in on tailscale0 to any port 3000 proto tcp
-
-# Deny all other inbound traffic on port 3000
-sudo ufw deny 3000/tcp
-
 # Enable the firewall
 sudo ufw enable
 
 # Verify rules
 sudo ufw status verbose
 ```
-
-> **Note:** If your host is behind a home router (which performs NAT and already blocks inbound connections), this step is belt-and-suspenders hardening. It becomes essential if the server ever has a public IP directly assigned to it (e.g., a VPS or cloud instance).
 
 ---
 
@@ -195,7 +189,7 @@ docker compose ps
 docker compose logs open-webui
 docker compose logs ollama
 
-# Confirm port 3000 is listening
+# Confirm port 3000 is listening on the Tailscale IPv4 address
 ss -tlnp | grep 3000
 ```
 

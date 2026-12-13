@@ -57,10 +57,9 @@ services:
       # Start at 1 on memory-constrained hosts.
       - OLLAMA_NUM_PARALLEL=${OLLAMA_NUM_PARALLEL:-1}
 
-    # Health check: Ollama exposes a /api/tags endpoint that returns 200
-    # once the service is ready to accept model requests.
+    # Use the Ollama CLI to check that the service is ready.
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      test: ["CMD", "ollama", "list"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -68,7 +67,7 @@ services:
 
   # ---------------------------------------------------------------------------
   # Open WebUI — browser-based chat interface for Ollama
-  # Exposes port 3000 on all interfaces so Tailscale can route to it.
+  # Publishes port 3000 on the host Tailscale IPv4 address.
   # ---------------------------------------------------------------------------
   open-webui:
     image: ghcr.io/open-webui/open-webui:main
@@ -79,12 +78,9 @@ services:
       ollama:
         condition: service_healthy
 
-    # Port 3000 is bound to 0.0.0.0 so devices on the Tailscale mesh
-    # can reach it. The expectation is that your firewall already restricts
-    # inbound traffic on this port to the Tailscale interface (tailscale0).
-    # See README.md → Security Notes for the ufw command.
+    # Bind to the Tailscale address so the port is available on the tailnet.
     ports:
-      - "0.0.0.0:3000:8080"
+      - "${TAILSCALE_IP:?set TAILSCALE_IP in .env, see tailscale ip -4}:3000:8080"
 
     volumes:
       # Persist Open WebUI's database (user accounts, chat history, settings)
@@ -101,11 +97,10 @@ services:
 
       # Secret key used to sign session tokens. Set a strong random value in
       # your .env file. Example: openssl rand -hex 32
-      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:?set WEBUI_SECRET_KEY in .env with openssl rand -hex 32}
 
-      # Optional: pre-populate the admin account on first launch.
-      # After first login, remove or blank these variables.
-      - DEFAULT_USER_ROLE=${DEFAULT_USER_ROLE:-admin}
+      # The first account becomes admin. Later accounts wait for approval.
+      - DEFAULT_USER_ROLE=${DEFAULT_USER_ROLE:-pending}
 
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
